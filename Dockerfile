@@ -45,3 +45,87 @@ EXPOSE 9000
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # Define the default command (which entrypoint runs)
 CMD ["php-fpm"]
+
+
+
+
+
+###### second docker file for test done #########
+# Base Image
+FROM php:8.3-fpm-alpine
+
+ARG user=laravel
+ARG uid=1000
+
+# ----------------------------------------------------
+# 1. Install Dependencies & Extensions
+# ----------------------------------------------------
+RUN set -eux; \
+    apk add --no-cache --virtual .build-deps \
+        $PHPIZE_DEPS \
+        libpng-dev \
+        libxml2-dev \
+        libzip-dev \
+        oniguruma-dev \
+        git \
+        unzip \
+        zip \
+        libexif-dev; \
+    \
+    apk add --no-cache \
+        bash \
+        curl \
+        shadow \
+        libpng \
+        libzip \
+        libexif; \
+    \
+    docker-php-ext-install pdo pdo_mysql mbstring xml gd zip bcmath exif; \
+    \
+    apk del .build-deps; \
+    rm -rf /var/cache/apk/*
+
+# ----------------------------------------------------
+# 2. Install Composer
+# ----------------------------------------------------
+COPY --from=composer:latest /usr/bin/composer /usr/local/bin/composer
+
+# ----------------------------------------------------
+# 3. Create Non-root user
+# ----------------------------------------------------
+RUN useradd -G www-data -u $uid -d /home/$user $user \
+    && mkdir -p /home/$user/.composer \
+    && chown -R $user:$user /home/$user
+
+WORKDIR /var/www
+
+USER $user
+
+# ----------------------------------------------------
+# 4. Copy **entire application code**
+# ----------------------------------------------------
+COPY --chown=$user:$user . .
+
+
+# Composer MUST run as root, otherwise vendor cannot be created
+USER root
+RUN composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist
+
+# Fix permissions after vendor installation
+RUN chown -R $user:$user /var/www
+
+# Switch back to non-root user
+USER $user
+
+
+# ----------------------------------------------------
+# 6. Folder Permissions
+# ----------------------------------------------------
+RUN mkdir -p storage bootstrap/cache \
+    && chmod -R 775 storage bootstrap/cache
+
+# ----------------------------------------------------
+# 7. Expose & Start PHP-FPM
+# ----------------------------------------------------
+EXPOSE 9000
+CMD ["php-fpm"]
